@@ -8,11 +8,19 @@
 * `Wed Oct 07 2026`: La concurrence côté serveur devient un bonus. Un serveur séquentiel est conforme (§2, §3, §5, §6).
 * `Thu Oct 08 2026`: La soutenance invite chaque membre à raconter les échecs et impasses du projet, pas seulement ses
   réussites (§4, §5). Le corpus de tests publics est fourni en bytecode (§1).
+* `Wed Dec 02 2026`: Ajout d'une alternative locale sans réseau à `palestre exec --listen <adresse>` :
+  `palestre exec --in <chemin> --out <chemin>`, qui échange les messages de l'annexe K à travers deux fichiers (tubes
+  nommés / FIFO), **une ligne `NOM JSON` par message** plutôt qu'en trames binaires (annexe K.0, K.2). Les deux formes
+  sont équivalentes : chaque groupe choisit librement l'une ou l'autre (§1, §2, §4, §5). Le script
+  `scripts/demo-exec.py` (Python standard, sans dépendance) lance votre binaire sous l'une des deux formes et rejoue le
+  corpus public contre lui (§2).
 
 ## 🧩 1. Contexte et Objectifs
 
 Bienvenue dans le projet **Palestre**. Vous allez implémenter une **machine virtuelle déterministe**, le **format
-binaire** qu'elle exécute, et un **exécuteur distant** permettant d'exécuter des programmes agents via le réseau.
+binaire** qu'elle exécute, et un **exécuteur** permettant d'exécuter des programmes agents via le protocole de
+l'[annexe K](SPEC-PBC-v1.md#annexe-k) — en local à travers deux fichiers (`--in` / `--out`) ou via le réseau TCP
+(`--listen`).
 À l'échelle réduite, c'est exactement ce qui fait tourner un [*smart
 contract*](https://ethereum.org/fr/developers/docs/smart-contracts/) ou une fonction *edge* : un bytecode,
 une machine à pile, un compteur de gaz, un état, et un protocole d'exécution que toute implémentation correcte
@@ -66,7 +74,8 @@ doit rejouer. C'est la même mécanique que la séance d'interopérabilité, à 
 ### Les piliers du projet
 
 * **Souveraineté technique** : tout est développé *from scratch*, sauf les bibliothèques listées au §3. Le chargeur, le
-  décodeur, l'assembleur, le moteur d'exécution et le protocole réseau sont écrits à la main.
+  décodeur, l'assembleur, le moteur d'exécution et le protocole de l'[annexe K](SPEC-PBC-v1.md#annexe-k) sont écrits à
+  la main.
 * **Déterminisme** : c'est la propriété que tout le reste sert. Elle se démontre, elle ne se déclare pas.
 * **Conformité** : la spécification normative fait foi. Lors de la soutenance, des tests automatisés confrontent vos
   programmes et vos exécuteurs à des cas de tests publics et cachés.
@@ -101,9 +110,10 @@ Ils sont la spécification. Vous devez les garantir et savoir les **démontrer**
 ## 🔍 2. Travail à réaliser
 
 Le sujet fixe un **point de départ** — le bytecode `PBC`, décrit octet par octet par la spécification — et un
-**objectif** — faire tourner ce bytecode : des agents exécutés par votre machine, en local puis à distance par le
-protocole de l'[annexe K](SPEC-PBC-v1.md#annexe-k), avec le même résultat, le même gaz et les mêmes rappels que chez
-tous les autres groupes. Entre les deux, il ne dit pas tout. Les **étapes intermédiaires indispensables** —
+**objectif** — faire tourner ce bytecode : des agents exécutés par votre machine, exposée par le protocole de
+l'[annexe K](SPEC-PBC-v1.md#annexe-k) (en local par `--in`/`--out` ou sur le réseau par `--listen`), avec le même
+résultat, le même gaz et les mêmes rappels que chez tous les autres groupes. Entre les deux, il ne dit pas tout. Les
+**étapes intermédiaires indispensables** —
 représentations internes, outils de mise au point, harnais de test, agents d'essai, ordre dans lequel attaquer les
 composants — sont à **identifier, concevoir et réaliser** par vous. Les jalons du §4 donnent un ordre d'avancement, pas
 un plan de travail ; chacune de ces étapes est une décision, et a sa place dans votre journal.
@@ -116,28 +126,65 @@ Le socle obligatoire attendu de chaque groupe s'articule autour de **deux compos
    en modules, les
    types et les API de manipulation du bytecode restent votre entière responsabilité d'ingénierie.
 
-2. **L'Exécuteur distant (`exec`)** — moteur d'exécution PBC et service réseau implémentant le protocole d'exécution
-   distante défini dans l' **[annexe K](SPEC-PBC-v1.md#annexe-k)**. Ce composant gère l'exécution du bytecode, la pile,
-   la mémoire persistante,
+2. **L'Exécuteur (`exec`)** — moteur d'exécution PBC et service implémentant le protocole d'exécution
+   défini dans l' **[annexe K](SPEC-PBC-v1.md#annexe-k)**, au choix par fichiers (`--in` / `--out`) ou en réseau TCP
+   (`--listen`). Ce composant gère l'exécution du bytecode, la pile, la mémoire persistante,
    le prélèvement rigoureux du gaz (annexes [B](SPEC-PBC-v1.md#annexe-b) et [D](SPEC-PBC-v1.md#annexe-d)), et délègue au
-   client distant les interactions avec l'extérieur (`SENSE`, `ACT`, `RAND`) par un système de rappels bidirectionnels.
+   client les interactions avec l'extérieur (`SENSE`, `ACT`, `RAND`) par un système de rappels bidirectionnels.
 
 ### Spécification CLI minimale
 
 Pour permettre l'évaluation automatisée, les tests d'interopérabilité et la confrontation entre projets, votre projet
-**DOIT** obligatoirement exposer la sous-commande suivante :
+**DOIT** obligatoirement exposer la sous-commande `palestre exec` sous **au moins l'une des deux formes suivantes**
+(elles sont équivalentes pour la notation ; vous pouvez implémenter les deux) :
 
 ```bash
-palestre exec --listen <adresse>
+palestre exec --listen <adresse>            # réseau TCP (ex. 127.0.0.1:9000), trames binaires
+palestre exec --in <chemin> --out <chemin>  # fichiers / tubes nommés (FIFO), sans réseau, une ligne par message
 ```
 
-Cette commande démarre le serveur d'exécution réseau sur l'adresse spécifiée (par exemple `127.0.0.1:9000`), prêt à
-traiter les trames du protocole défini dans l'[annexe K](SPEC-PBC-v1.md#annexe-k) (`OPEN`, `SUBMIT`, `EXEC`, rappels
-`SENSE`/`ACT`/`RAND`).
+Les deux formes parlent **exactement le même protocole** défini dans l'[annexe K](SPEC-PBC-v1.md#annexe-k) (`OPEN`,
+`SUBMIT`, `EXEC`, rappels `SENSE`/`ACT`/`RAND`, mêmes charges JSON) ; seuls le transport et, avec lui, le codage
+([K.2](SPEC-PBC-v1.md#k2)) changent :
 
-**Le protocole est exigé, la concurrence ne l'est pas.** Un serveur **séquentiel**, qui traite une connexion après
-l'autre sur un seul thread, est conforme : un second client attend simplement que le premier ferme sa connexion. Rien
-de ce qui circule sur le réseau n'en dépend. Servir plusieurs connexions à la fois est un bonus (§6).
+* **`--listen <adresse>`** démarre un serveur TCP sur l'adresse spécifiée, prêt à traiter les connexions. Les
+  messages y voyagent en trames binaires : un octet de type, une longueur `u32` gros-boutiste, la charge.
+* **`--in <chemin> --out <chemin>`** ne passe par aucun réseau : le processus traite **une seule connexion** de
+  [K.4](SPEC-PBC-v1.md#k4) en ouvrant **`--in` en lecture d'abord**, puis **`--out` en écriture** (sans troncature —
+  voir l'ordre d'ouverture normatif en [K.0](SPEC-PBC-v1.md#k0), indispensable pour éviter un interblocage sur des tubes
+  nommés POSIX / `mkfifo`). Il lit les messages entrants depuis `--in`, écrit les messages sortants dans `--out`, puis se
+  termine proprement sur EOF de `--in` ou sur une erreur fermant la connexion ([K.8](SPEC-PBC-v1.md#k8)). `stdout` et
+  `stderr` restent entièrement libres pour vos diagnostics et journaux. (Sous Windows natif hors WSL, préférez
+  `--listen 127.0.0.1:<port>`.)
+  Chaque message y tient sur **une ligne** `NOM JSON`, par exemple `OPEN {"proto":1}` ou `SENSED {"value":3}` ;
+  `SUBMIT` porte le `.pbc` en hexadécimal dans une chaîne JSON. Pas de cadrage binaire à écrire, et la conversation
+  se lit à l'œil.
+
+**Le protocole est exigé, la concurrence ne l'est pas.** En `--listen`, un serveur **séquentiel**, qui traite une
+connexion après l'autre sur un seul thread, est conforme : un second client attend simplement que le premier ferme sa
+connexion. En `--in`/`--out`, la question ne se pose même pas : une exécution du processus correspond à une connexion.
+Servir plusieurs connexions TCP à la fois est un bonus (§6).
+
+**Essayer son binaire avant de le rendre.** Le script `scripts/demo-exec.py` (Python 3.11 ou plus, bibliothèque
+standard seule) lance votre `palestre exec` dans la forme choisie, joue le client de l'annexe K et affiche ou vérifie
+ce qui revient :
+
+```bash
+# une exécution, chaque message affiché ; SENSE, ACT et RAND reçoivent des réponses fixes
+python3 scripts/demo-exec.py --mode tcp  demo corpus/edge/032-act-already-acted/program.pbc
+python3 scripts/demo-exec.py --mode fifo demo corpus/edge/032-act-already-acted/program.pbc
+
+# le corpus public rejoué contre votre binaire : rappels et RESULT comparés à expected.json
+python3 scripts/demo-exec.py --mode fifo --palestre target/release/palestre check corpus/
+```
+
+`--palestre` désigne votre binaire (`target/debug/palestre` par défaut), `--connect <hôte:port>` vise un
+`exec --listen` déjà lancé (dans un débogueur, par exemple), `check -v` affiche chaque message. Le script est court
+et commenté : c'est aussi un exemple de client complet, sous les deux formes.
+
+Ce script est un **outil de mise au point**, pas un livrable : il ne remplace ni votre suite `cargo test` ni le script
+de reproductibilité que le niveau minimal vous demande, qui restent les vôtres. Passer le corpus public ne mesure pas
+grand-chose — il se rejoue à volonté ; ce sont les cas cachés qui mesurent, le jour de la soutenance.
 
 ### Niveau Minimal (MVP) pour 10/20
 
@@ -275,8 +322,8 @@ Les jalons ci-dessous constituent des repères de progression suggérés pour or
 |---------|-------------------------------------------------------------------------------------------------|----------------------------------------------------------------|
 | **J1**  | Dépôt configuré, CI en place, chargeur PBC, validation du binaire et décodeur d'instructions    | Tests unitaires du chargeur et du décodeur validés             |
 | **J2**  | Moteur d'exécution complet : pile, arithmétique, gaz, sauts, appels, fautes typées              | Tests des instructions, du budget de gaz et des 16 fautes      |
-| **J3**  | Exécuteur distant : serveur réseau TCP implémentant les trames de l'annexe K                    | Sessions, exécutions et rappels `SENSE`/`ACT`/`RAND` conformes |
-| **J4**  | **Journée d'interopérabilité (en salle)** : confrontation des clients et serveurs entre groupes | Échanges croisés de bytecode et de serveurs `palestre exec`    |
+| **J3**  | Exécuteur : implémentation des trames de l'annexe K (`--in`/`--out` ou `--listen <adresse>`)    | Sessions, exécutions et rappels `SENSE`/`ACT`/`RAND` conformes |
+| **J4**  | **Journée d'interopérabilité (en salle)** : confrontation des clients et exécuteurs entre groupes | Échanges croisés de bytecode et d'exécuteurs `palestre exec` |
 | **J5**  | Consolidation des tests, bonnes pratiques (propriétés, fuzzing), documentation d'architecture   | Suite de tests consolidée, documentation finalisée             |
 | **Gel** | Dernier commit pris en compte la veille de la soutenance                                        | `git log`                                                      |
 
@@ -335,7 +382,7 @@ Le projet est évalué selon cinq dimensions complémentaires :
 
 1. **Architecture et Conception** :
     * Clarté et modularité de la conception, séparation nette entre le format PBC (`pbc`), le moteur d'exécution et la
-      couche réseau (`exec`).
+      couche protocole (`exec`).
     * API publique claire, cohérente et restreinte.
     * Modélisation rigoureuse des états et des erreurs (typage fort) : les états invalides sont inreprésentables.
     * Extensibilité maîtrisée : utilisation judicieuse des traits et de la généricité en Rust.
@@ -344,8 +391,8 @@ Le projet est évalué selon cinq dimensions complémentaires :
     * Validation stricte du format binaire PBC et respect scrupuleux de la spécification `SPEC-PBC-v1.md` (jeu
       d'instructions [B.3](SPEC-PBC-v1.md#b3), cycle de gaz [B.2](SPEC-PBC-v1.md#b2), liste fermée des 16
       fautes [B.5](SPEC-PBC-v1.md#b5)).
-    * Interopérabilité réseau : conformité complète au protocole de l'[annexe K](SPEC-PBC-v1.md#annexe-k) via la
-      commande `palestre exec --listen <adresse>`.
+    * Interopérabilité : conformité complète au protocole de l'[annexe K](SPEC-PBC-v1.md#annexe-k) via
+      `palestre exec --listen <adresse>` ou `palestre exec --in <chemin> --out <chemin>`.
     * Matrice croisée lors de la soutenance : test de vos programmes sur les exécuteurs des autres groupes et de la
       référence.
     * Respect absolu des six invariants fondamentaux (*déterminisme, terminaison, atomicité, isolation, absence de
@@ -379,8 +426,9 @@ L'évaluation s'articule autour des cinq paliers :
   fuzzing, et bonus ambitieux pleinement opérationnels, préalablement spécifiés et minutieusement documentés dans le
   journal d'architecture (ADR).
 * **13 à 15** : **Ensemble des objectifs atteints** — Implémentation complète et rigoureusement conforme aux
-  spécifications (chargeur, machine, exécuteur réseau [annexe K](SPEC-PBC-v1.md#annexe-k)), couverture de tests solide,
-  journal d'architecture complet et soutenance fluide démontrant une excellente maîtrise technique.
+  spécifications (chargeur, machine, exécuteur [annexe K](SPEC-PBC-v1.md#annexe-k) en `--in`/`--out` ou `--listen`),
+  couverture de tests solide, journal d'architecture complet et soutenance fluide démontrant une excellente maîtrise
+  technique.
 * **10 à 12** : **Objectifs globalement atteints avec des écarts mineurs** — Niveau minimal (MVP) atteint : chargeur PBC
   sans crash, exécution fonctionnelle d'un match entre agents simples et couverture raisonnable du jeu d'instructions
   par des tests automatisés.
@@ -445,9 +493,9 @@ La soutenance s'articule autour de deux *chapeaux* et d'épreuves concrètes au 
     * **Conformité & cas limites** : diagnostiquer et faire passer un cas de test inédit ou une trame malformée.
     * **Spécification v2** : ajout d'une instruction ou modification d'une règle de gaz ; analyse des tests impactés.
     * **Interopérabilité** : identification d'un cas de divergence face à un bytecode ou un serveur tiers.
-    * **Réseau & Concurrence** : traitement des coupures réseau et des trames malformées ; si vous avez écrit un serveur
-      concurrent, justification rigoureuse des primitives de synchronisation standard (`Arc`, `Mutex`, `RwLock`,
-      `mpsc`).
+    * **Protocole & Concurrence** : traitement des coupures de flux (EOF / coupure réseau) et des trames malformées ; si
+      vous avez écrit un serveur concurrent, justification rigoureuse des primitives de synchronisation standard (`Arc`,
+      `Mutex`, `RwLock`, `mpsc`).
 
 #### Format des modifications en direct : MOB programming
 
@@ -463,8 +511,8 @@ L'épreuve collective de modification s'effectue en direct sous format **MOB pro
 ### La séance d'interopérabilité — jalon J4, lors de la séance de décembre
 
 Organisée en séance collective en décembre, elle permet de confronter vos implémentations en direct : tests de vos
-binaires PBC
-sur les machines des camarades, vérification des échanges réseau via `palestre exec`.
+binaires PBC sur les machines des camarades, vérification des échanges via `palestre exec` (`--listen` ou
+`--in`/`--out`).
 Aucun point n'est attribué ce jour-là : c'est une occasion privilégiée de détecter les divergences de consensus et
 d'enrichir votre journal de décisions.
 

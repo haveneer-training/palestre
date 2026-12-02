@@ -2,7 +2,7 @@
 
 Chaque cas éprouve une machine **seule**, exécutée comme l'annexe K l'exécute : un programme, une mémoire initiale, un
 budget, et les réponses aux rappels `SENSE`, `ACT` et `RAND`. Pas de monde, pas de second programme. Un cas se rejoue
-donc contre tout serveur `palestre exec --listen <hôte:port>`.
+donc contre tout exécuteur `palestre exec` (`--listen <hôte:port>` ou `--in <chemin> --out <chemin>`).
 
 ## Rangement
 
@@ -100,6 +100,9 @@ Absent pour un refus de chargement.
   * `trace` : les valeurs passées à `TRACE`, dans l'ordre.
 
 ## Rejouer un cas
+
+Le script `scripts/demo-exec.py` fourni avec le sujet fait exactement ce qui suit, sous l'une ou l'autre forme de
+`palestre exec` : `python3 scripts/demo-exec.py --mode fifo check <répertoire>`.
 
 Pour un cas de refus de chargement : soumettre `program.pbc` ; il doit être refusé — sous K, un `SUBMIT` qui reçoit
 `ERROR` avec le code `bad_program` (K.8).

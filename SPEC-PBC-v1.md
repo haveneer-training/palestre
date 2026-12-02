@@ -516,13 +516,32 @@ votre code.
 Cette annexe est **normative**. Deux implémentations conformes **DOIVENT** interopérer dans les deux sens : le client
 de l'une contre le serveur de l'autre, avec des trames identiques et le même `RESULT` pour les mêmes entrées.
 
-Elle sert la commande requise pour l'évaluation :
+Elle sert la commande requise pour l'évaluation, sous l'une de ces deux formes (équivalentes : les messages et la
+machine d'états sont identiques, seuls le transport et, avec lui, le codage changent) :
 
 ```bash
-palestre exec --listen <adresse>
+palestre exec --listen <adresse>            # TCP, codage binaire (aucun port par défaut n'est imposé)
+palestre exec --in <chemin> --out <chemin>  # deux fichiers / tubes nommés (FIFO), codage texte
 ```
 
-Aucun port par défaut n'est imposé.
+Une implémentation en fournit **au moins une**. Le codage découle du transport : binaire sur TCP, texte sur
+fichiers ; les deux sont décrits en [K.2](#k2). Deux implémentations interopèrent dès qu'elles partagent une forme.
+
+En mode `--in <chemin> --out <chemin>`, le processus sert exactement **une connexion** de [K.4](#k4) sans passer par le
+réseau : il lit les lignes client → serveur depuis `--in`, écrit les lignes serveur → client dans `--out`, et se termine
+proprement à la fin du flux `--in` (EOF) ou sur toute erreur de [K.8](#k8) qui ferme la connexion. `stdout` et `stderr`
+restent entièrement libres pour les diagnostics.
+
+**Ordre normatif d'ouverture (évitement d'interblocage sur FIFO).** En usage interactif (rappels `SENSE`/`ACT`/`RAND`),
+les deux chemins désignent des tubes nommés POSIX (`mkfifo`), dont l'`open` bloque jusqu'à ce que l'autre extrémité soit
+ouverte. Pour éviter tout interblocage :
+
+* le **serveur** (`palestre exec --in <in> --out <out>`) **DOIT** ouvrir **`--in` en lecture d'abord**, puis **`--out`
+  en écriture** (sans troncature : `OpenOptions::new().write(true).create(true).truncate(false)`) ;
+* le **client** **DOIT** ouvrir **`<in>` en écriture d'abord**, puis **`<out>` en lecture**.
+
+Le mot « connexion » dans la suite de cette annexe désigne indifféremment une socket TCP (`--listen`) ou la paire de
+fichiers `(--in, --out)`, et le mot « trame » un message dans l'un ou l'autre codage.
 
 ### <a id="k1"></a>K.1 Modèle : la machine sans le monde
 
@@ -556,6 +575,39 @@ Bornes normatives de taille :
 
 Une trame annonçant un `len` supérieur **DOIT** être rejetée **avant toute allocation**.
 Un `type` hors de `0x11..=0x1D` **DOIT** être rejeté et provoquer une erreur `bad_frame` puis la fermeture de connexion.
+
+**Codage texte (`--in`/`--out`).** Chaque message tient sur **une ligne** :
+
+```
+NOM␠CHARGE␊
+```
+
+* `NOM` est le nom du message dans la table de [K.3](#k3), en majuscules (`OPEN`, `READY`, …, `ERROR`), comparé
+  octet pour octet ;
+* `␠` est **une** espace (`0x20`) ;
+* `CHARGE` est **le même JSON** qu'en codage binaire, écrit sur une seule ligne — un sérialiseur JSON échappe tout
+  saut de ligne contenu dans une chaîne, un JSON compact n'en contient donc jamais ;
+* `␊` est un saut de ligne (`0x0A`) ; un `\r` qui le précède est toléré.
+
+Seul `SUBMIT` change de forme : sa charge est une **chaîne JSON** portant les octets du `.pbc` en hexadécimal, deux
+chiffres par octet (minuscules à l'émission, les deux casses acceptées à la réception). `RAND` s'écrit `RAND {}`.
+
+```
+OPEN {"proto":1,"client":"demo"}
+READY {"proto":1,"spec":"PBC1","spec_version":"1.9.0","sessions_max":16}
+SUBMIT "50424331000000…"
+SESSION {"session":"1","pbc_sha256":"…","code_len":42}
+EXEC {"session":"1","mem":[0,0,100,…],"budget":1000}
+SENSE {"k":7}
+SENSED {"value":-1}
+RESULT {"mem":[0,0,98,…],"gas_used":137,"fault":null,"act":null,"trace":[1,7]}
+```
+
+Bornes de ligne, saut de ligne compris : `196678` octets client → serveur (`2 × 98307 + 64`, un `SUBMIT`
+hexadécimal du plus gros `.pbc`), `4194368` serveur → client (`4194304 + 64`). Une ligne plus longue **DOIT** être
+rejetée sans lire au-delà de sa borne. Une ligne de nom inconnu, sans espace, ou dont le `SUBMIT` n'est pas une chaîne
+hexadécimale valide est un `bad_frame`, suivi de la fermeture ; un JSON invalide reçoit le même traitement qu'en
+binaire. Un flux qui s'achève au milieu d'une ligne est une trame tronquée : fermeture sans `ERROR` ([K.8](#k8)).
 
 ### <a id="k3"></a>K.3 Messages
 
